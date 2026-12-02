@@ -8,7 +8,11 @@
       "dev.kizuna.bs3d.vanilla.smoke.VanillaFixture"
     ],
     "client": [
-      "dev.kizuna.bs3d.vanilla.smoke.VanillaSmokeClient"
+      "dev.kizuna.bs3d.vanilla.smoke.VanillaSmokeClient",
+      "dev.kizuna.bs3d.vanilla.smoke.InputProbe"
     ]
-  }
+  },
+  "mixins": [
+    "bs3d_vanilla_smoke.mixins.json"
+  ]
 }

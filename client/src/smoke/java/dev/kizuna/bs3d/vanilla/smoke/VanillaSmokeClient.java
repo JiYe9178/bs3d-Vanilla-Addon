@@ -101,6 +101,10 @@ public final class VanillaSmokeClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        if (System.getProperty(InputProbe.PROPERTY) != null) {
+            // 手势探针单独跑，常规冒烟不插手。
+            return;
+        }
         integrated = System.getProperty("vanilla.smoke.mode", "dedicated").equals("integrated");
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
     }

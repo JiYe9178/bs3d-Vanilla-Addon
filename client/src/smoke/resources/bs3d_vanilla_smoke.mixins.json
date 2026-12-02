@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "dev.kizuna.bs3d.vanilla.smoke.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "LatencyMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

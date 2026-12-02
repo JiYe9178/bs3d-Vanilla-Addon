@@ -15,6 +15,9 @@ public interface StationHost {
 
     int stationWidth();
 
+    /** 原版界面框的高度（imageHeight）。 */
+    int stationHeight();
+
     Slot stationSlotAt(double x, double y);
 
     /** 以原版页面自身的点击入口操作页面槽，页面专有的槽位规则随之生效。 */

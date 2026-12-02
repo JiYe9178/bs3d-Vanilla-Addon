@@ -73,6 +73,11 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     private int mouseY;
     private int orientation;
     private DragTransfer selection;
+    /** 正按着的这次手势：按下时的情况和归谁；没按着时为 null。 */
+    private StationGesture.Press gesture;
+    private StationGesture.Owner owner;
+    /** 归原版的按下落在哪个原版槽位上；松开时场景接走拖进 3D 要用它当来源（创造页）。 */
+    private Slot pressedSlot;
     private long lastFrame;
     private String sceneMenu = "";
 
@@ -333,95 +338,103 @@ public final class StationPanel implements WornPreview.EquipmentActions {
 
     private List<FormattedCharSequence> helpLines(int width) {
         // 说明绘制和占位测量共用同一次折行规则，按键名称与窗口宽度变化时保持一致。
+        // bs3d 自己的操作一律是按住打开背包键（默认 B）再按别的（用户 12-02）。
+        String b = volume.openKeyName();
         return Minecraft.getInstance().font.split(
                 Component.literal(
-                        "装备拖到人物即可穿戴；右键人物选择脱掉装备。\n"
-                                + "双手、盔甲和内景物品可拖到原版槽位；反向拖动可存回。\n"
-                                + "拖动空白处旋转，滚轮缩放内景。R/T 旋转待存物品，范围条选择可见层。\n"
-                                + "按住 " + volume.openKeyName() + " 点物品双向快捷搬运；Shift 点击照原版；\n"
-                                + "拖到容器模型自动放入；ESC 关闭。"),
+                        "原版格子上的操作全照原版。\n"
+                                + b + "+左键：原版格子、手里、身上的物品收进随身容器；内景物品取回背包。\n"
+                                + b + "+R / " + b + "+T：转待放物品，加 Shift 反向。\n"
+                                + "拖物品到人物、容器模型或内景格子放入；拖空白处转场景，滚轮缩放。\n"
+                                + "右键人物：脱装备。ESC 关闭。"),
                 width);
     }
 
     public boolean press(double x, double y, int button) {
-        // 原版槽位先于人物和内景解析，按下时只记录来源。
+        // 按下时定归属（见 StationGesture）：原版槽位上的手势交给原版，场景里的归场景，拖动和松开跟着按下走。
+        gesture = null;
+        owner = null;
+        pressedSlot = null;
         if (!enabled()) {
             return false;
-        }
-        if (player.clickEquipmentMenu(x, y, button)) {
-            resetCapture();
-            equipmentClick = true;
-            return true;
-        }
-        if (addon.busy()) {
-            return true;
         }
         pressX = x;
         pressY = y;
         moved = false;
-        var layout = layout();
-        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            return pressOther(x, y, button, layout);
+        if (player.clickEquipmentMenu(x, y, button)) {
+            resetCapture();
+            equipmentClick = true;
+            owner = StationGesture.Owner.SCENE;
+            return true;
         }
-        if (x >= screen.width - BUTTON_PIXELS - StationLayout.MARGIN_PIXELS
+        if (addon.busy()) {
+            // 上一次转移还在等服务器回执：这次手势整个吞掉，不让原版和场景在旧快照上动物品。
+            owner = StationGesture.Owner.SCENE;
+            return true;
+        }
+        var layout = layout();
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT
+                && x >= screen.width - BUTTON_PIXELS - StationLayout.MARGIN_PIXELS
                 && y < StationLayout.HEADER_PIXELS) {
             help = !help;
+            owner = StationGesture.Owner.SCENE;
             return true;
         }
-        if (captureMenuSlot(x, y) || selection != null) {
+        if (selection != null) {
+            owner = StationGesture.Owner.SCENE;
             return true;
         }
-        if (host.stationSlotAt(x, y) != null) {
-            // 场景区域内的原版槽位（如 E 页合成格）同样按原版槽位处理，落点在松开时解析。
+        Slot slot = host.stationSlotAt(x, y);
+        // 场景要是压在原版界面框（格子、人物预览）上，重叠处的普通点击还给原版，按住 B 才归场景（用户 12-02）。
+        boolean inScene = slot == null && inScene(x, y) && (!overVanillaFrame(x, y) || volume.quickMoveHeld());
+        ItemStack cursor = screen.getMenu().getCarried();
+        gesture = new StationGesture.Press(
+                button,
+                slot != null,
+                slot != null && slot.hasItem(),
+                slot != null && slot.hasItem() && menuSlot(slot) != null,
+                inScene,
+                cursor.isEmpty(),
+                volume.quickMoveHeld(),
+                Minecraft.getInstance().hasShiftDown());
+        owner = StationGesture.owner(gesture);
+        if (owner == StationGesture.Owner.VANILLA) {
+            pressedSlot = slot;
             return false;
+        }
+        if (slot != null) {
+            quickStore(slot);
+            return true;
+        }
+        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && layout.player().contains(x, y)) {
+                // 人物右拖旋转，没拖动的松开打开装备列表。
+                rotatingPlayer = true;
+            }
+            return true;
         }
         if (layout.player().contains(x, y)) {
             return pressPlayer(x, y);
         }
-        if (!layout.interior().contains(x, y)) {
-            return false;
-        }
         return pressInterior(x, y, layout.interior());
     }
 
-    private boolean pressOther(double x, double y, int button, StationLayout layout) {
-        // 原版槽位右键分堆仍由原版处理；人物右拖旋转，未拖动的释放打开装备列表。
-        if (host.stationSlotAt(x, y) != null) {
-            return false;
-        }
-        boolean onPlayer = layout.player().contains(x, y);
-        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && onPlayer) {
-            rotatingPlayer = true;
-        }
-        return onPlayer || layout.interior().contains(x, y);
+    private boolean overVanillaFrame(double x, double y) {
+        int left = host.stationLeft();
+        int top = host.stationTop();
+        return x >= left && x < left + host.stationWidth() && y >= top && y < top + host.stationHeight();
     }
 
-    private boolean captureMenuSlot(double x, double y) {
-        // 原版抓取只记录来源，按着打开背包键才直接选择随身自动目标；页面专有槽交给原版。
-        Slot pressed = host.stationSlotAt(x, y);
-        if (pressed != null && pressed.hasItem()
-                && screen.getMenu().getCarried().isEmpty()) {
-            var source = menuSlot(pressed);
-            if (source == null) {
-                return false;
-            }
-            boolean quickMove = volume.quickMoveHeld();
-            if (selection == null && !quickMove && Minecraft.getInstance().hasShiftDown()) {
-                // Shift+左键是原版的快速移动：这一下不记来源，整个留给原版页面处理。
-                return false;
-            }
-            if (selection == null) {
-                orientation = 0;
-                selection = DragTransfer.newBuilder()
-                        .setSlot(source)
-                        .build();
-                if (quickMove) {
-                    submit(selection.toBuilder().setBag(automatic(Volumes.CARRIED)));
-                }
-            }
-            return true;
-        }
-        return false;
+    private void quickStore(Slot pressed) {
+        // 按住打开背包键点原版格子：整格直接收进随身容器，由服务器自动寻位。
+        orientation = 0;
+        var source = DragTransfer.newBuilder().setSlot(menuSlot(pressed));
+        submit(source.setBag(automatic(Volumes.CARRIED)));
+    }
+
+    /** 在场景里按住打开背包键点物品：在 3D 和身上之间快速移动。Shift 不算（11-17 用户定的，见 BS3D-QUICKMOVE-KEY-TASK）。 */
+    private boolean quickMove() {
+        return volume.quickMoveHeld();
     }
 
     private boolean pressPlayer(double x, double y) {
@@ -464,7 +477,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         selection = DragTransfer.newBuilder()
                 .setBody(source)
                 .build();
-        if (volume.quickMoveHeld()) {
+        if (quickMove()) {
             submit(selection.toBuilder().setBag(automatic(Volumes.CARRIED)));
         }
     }
@@ -533,7 +546,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
                     .findFirst()
                     .orElseThrow()
                     .getOrientation();
-            if (volume.quickMoveHeld()) {
+            if (quickMove()) {
                 submit(selection.toBuilder().setPlayerInventory(true /* playerInventory */));
             }
         }
@@ -662,13 +675,16 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     }
 
     public boolean drag(double x, double y, int button, double dx, double dy) {
-        // 只有抓取的物品进入拖放，其余输入维持场景旋转。
+        // 归原版的手势只记有没有拖动过，拖动本身（分堆、拖着物品走）交给原版。
         if (!enabled()) {
             return false;
         }
         double distanceX = x - pressX;
         double distanceY = y - pressY;
         moved |= distanceX * distanceX + distanceY * distanceY >= DRAG_THRESHOLD_SQUARED_PIXELS;
+        if (owner != StationGesture.Owner.SCENE) {
+            return false;
+        }
         if (sliding) {
             ranges.get(active).drag(x);
             interiors.get(active).invalidateHits();
@@ -677,13 +693,28 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         } else if (rotatingInterior) {
             interiors.get(active).rotate(dx, dy);
         }
-        return selection != null || addon.busy() || sliding || rotatingPlayer || rotatingInterior;
+        return true;
     }
 
     public boolean release(double x, double y, int button) {
-        // 松开时才确定完整来源与落点，网络回执不再触发第二次鼠标操作。
+        // 归场景的手势松开一律由场景收尾并吞掉；归原版的交给原版，只有原版本来不处理的那种松开场景才接（拖进 3D）。
+        var pressed = gesture;
+        var pressedOwner = owner;
+        var source = pressedSlot;
+        gesture = null;
+        owner = null;
+        pressedSlot = null;
         if (!enabled()) {
             resetCapture();
+            return pressedOwner == StationGesture.Owner.SCENE;
+        }
+        if (pressedOwner != StationGesture.Owner.SCENE) {
+            boolean releaseInScene = host.stationSlotAt(x, y) == null && inScene(x, y);
+            if (pressed != null && StationGesture.sceneTakesRelease(
+                    pressed, moved, releaseInScene, screen.getMenu().getCarried().isEmpty())) {
+                dropCursor(x, y, source);
+                return true;
+            }
             return false;
         }
         if (equipmentClick) {
@@ -697,83 +728,63 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         sliding = false;
         rotatingPlayer = false;
         rotatingInterior = false;
-        if (camera || addon.busy()) {
-            return true;
+        if (!camera && !addon.busy() && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            releaseSelection(x, y);
         }
-        return releaseTransfer(x, y, button);
+        return true;
     }
 
-    private boolean releaseTransfer(double x, double y, int button) {
-        // 非相机释放才解析来源与落点，菜单点击不会透传为放置光标。
-        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            return false;
+    private void releaseSelection(double x, double y) {
+        // 从人物或内景拿起的物品按松开处的落点提交一次转移；落点无效时只放弃这次选择。
+        if (selection == null) {
+            return;
         }
-        if (clicksSource(x, y)) {
-            clickSelection();
-            return true;
+        if (!moved && selection.hasItem() && selection.getItem().equals(itemAt(x, y))) {
+            return;
         }
-        if (selection == null && localCursor()) {
-            var worn = player.equipmentAt(x, y, screen.getMenu().getCarried());
-            if (worn != null) {
-                submit(DragTransfer.newBuilder()
-                        .setCursor(true /* cursor */)
-                        .setWorn(worn));
-                return true;
-            }
-            // 非装备光标的放置交给原版，场景内松开不能被当作窗口外丢出。
-            return inScene(x, y);
-        }
-        DragTransfer source = releaseSource();
-        if (source == null) {
-            return false;
-        }
-        if (!moved && source.hasItem() && source.getItem().equals(itemAt(x, y))) {
-            return true;
-        }
-        var target = destination(source.toBuilder(), x, y);
+        var target = destination(selection.toBuilder(), x, y);
         if (target != null) {
             submit(target);
-            return true;
+        } else {
+            resetCapture();
         }
-        return selection != null;
     }
 
-    private DragTransfer releaseSource() {
-        // 没有按下记录的来源时，原版光标上的物品就是来源。
-        if (selection != null) {
-            return selection;
+    private void dropCursor(double x, double y, Slot source) {
+        // 原版刚把格子里的物品点起到光标上，拖到人物或内景松开：当作把它拖进 3D。
+        var target = destination(DragTransfer.newBuilder().setCursor(true /* cursor */), x, y);
+        if (target == null) {
+            return;
         }
-        if (screen.getMenu().getCarried().isEmpty()) {
-            return null;
+        if (!localCursor() || target.hasWorn()) {
+            // 创造页的穿戴由 submit 先经原版创造写槽再提交。
+            submit(target);
+            return;
         }
-        return DragTransfer.newBuilder()
-                .setCursor(true /* cursor */)
-                .build();
+        // 创造页的光标只在客户端，服务器看不到：先照原版点回原格，再以那一格为来源提交。
+        if (source == null || host.stationMenuSlot(source) == null) {
+            addon.reject(LOCAL_CURSOR_DETAIL);
+            return;
+        }
+        host.stationClick(source);
+        var slot = menuSlot(source);
+        var fromSlot = destination(DragTransfer.newBuilder().setSlot(slot), x, y);
+        if (fromSlot != null) {
+            submit(fromSlot);
+        }
     }
 
-    private boolean clicksSource(double x, double y) {
-        // 未拖动，或落在删除格等页面专有槽上，都与原版一样只把来源槽点起到光标上。
-        if (selection == null || !selection.hasSlot()) {
+    /**
+     * 这一点落在两侧场景（人物、内景、右上角说明按钮）上。原版把界面框外的点击当成「丢出光标上的物品」，
+     * 场景在框外，由 HandledScreenMixin 据此告诉原版这里不算框外。
+     */
+    public boolean covers(double x, double y) {
+        if (!enabled()) {
             return false;
         }
-        if (!moved) {
-            return true;
-        }
-        Slot slot = host.stationSlotAt(x, y);
-        if (slot == null) {
-            return false;
-        }
-        return host.stationMenuSlot(slot) == null;
-    }
-
-    private void clickSelection() {
-        // 未拖动的原版槽按一次原版点击处理，页面自身的点击规则随之生效。
-        int source = selection.getSlot().getSlot();
-        Slot clicked = findPageSlot(target -> target.index == source);
-        if (clicked != null) {
-            host.stationClick(clicked);
-        }
-        resetCapture();
+        var info = infoButtonArea();
+        boolean onInfo = x >= info.left() && x < info.right() && y >= info.top() && y < info.bottom();
+        return onInfo || inScene(x, y);
     }
 
     private boolean inScene(double x, double y) {
@@ -896,8 +907,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             resetCapture();
             return false;
         }
-        // 只有光标携物且鼠标位于内景时消费 R/T，不能抢走铁砧重命名框的文字输入。
+        // 按住打开背包键（默认 B）+ R/T 才转物品，只在光标携物且鼠标位于内景时消费；
+        // 不按 B 的 R/T 留给原版和别的模组（JEI 的 R/U、铁砧改名框打字）。
         if (!active.isEmpty()
+                && volume.quickMoveHeld()
                 && viewport().contains(mouseX, mouseY)
                 && (selection != null || !screen.getMenu().getCarried().isEmpty())) {
             var pressedKey = InputConstants.getKey(event);

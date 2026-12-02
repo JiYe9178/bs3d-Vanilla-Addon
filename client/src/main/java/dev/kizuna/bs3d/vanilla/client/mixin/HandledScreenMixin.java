@@ -1,5 +1,7 @@
 package dev.kizuna.bs3d.vanilla.client.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.kizuna.bs3d.vanilla.client.PlayerInventoryView;
 import dev.kizuna.bs3d.vanilla.client.StationHost;
 import dev.kizuna.bs3d.vanilla.client.StationPanel;
@@ -33,6 +35,7 @@ public abstract class HandledScreenMixin extends Screen implements StationHost {
     @Shadow protected int leftPos;
     @Shadow protected int topPos;
     @Shadow @Final protected int imageWidth;
+    @Shadow @Final protected int imageHeight;
     @Shadow protected abstract void slotClicked(Slot slot, int slotId, int button, ContainerInput input);
 
     @Shadow
@@ -130,6 +133,17 @@ public abstract class HandledScreenMixin extends Screen implements StationHost {
         }
     }
 
+    @WrapOperation(method = {"mouseClicked", "mouseReleased"}, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/screens/inventory/AbstractContainerScreen;hasClickedOutside(DDII)Z"))
+    private boolean bs3dVanilla$sceneInside(AbstractContainerScreen<?> screen, double x, double y,
+            int left, int top, Operation<Boolean> original) {
+        // 两侧场景画在原版界面框外：带着物品在场景上点击或松开，原版不能当成丢到界面外。
+        if (bs3dVanilla$panel != null && bs3dVanilla$panel.covers(x, y)) {
+            return false;
+        }
+        return original.call(screen, x, y, left, top);
+    }
+
     @Inject(method = "keyPressed", at = @At("HEAD"), cancellable = true)
     private void bs3dVanilla$key(KeyEvent event, CallbackInfoReturnable<Boolean> callback) {
         // ESC 的实际关闭继续由原版负责，附属只负责清理本地选择。
@@ -174,6 +188,11 @@ public abstract class HandledScreenMixin extends Screen implements StationHost {
     @Override
     public int stationWidth() {
         return imageWidth;
+    }
+
+    @Override
+    public int stationHeight() {
+        return imageHeight;
     }
 
     @Override

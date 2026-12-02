@@ -18,6 +18,20 @@ loom.runs {
         source sourceSets.smoke
         runDir "../build/smoke/${rootProject.findProperty('smokeRun') ?: 'manual'}/client"
         property 'vanilla.smoke.mode', rootProject.findProperty('smokeMode') ?: 'dedicated'
+        // 手势探针：-PsmokeProbe=input 时常规冒烟让位；-PsmokePages / -PsmokeGestures 只跑其中几项（逗号分隔）。
+        if (rootProject.hasProperty('smokeLatency')) {
+            // 手势探针的网络延迟（毫秒，每个方向）：见 smoke 源集的 LatencyMixin。
+            property 'vanilla.smoke.latency', rootProject.property('smokeLatency')
+        }
+        if (rootProject.hasProperty('smokeProbe')) {
+            property 'vanilla.smoke.probe', rootProject.property('smokeProbe')
+        }
+        if (rootProject.hasProperty('smokePages')) {
+            property 'vanilla.smoke.pages', rootProject.property('smokePages')
+        }
+        if (rootProject.hasProperty('smokeGestures')) {
+            property 'vanilla.smoke.gestures', rootProject.property('smokeGestures')
+        }
         property 'vanilla.smoke.address', "127.0.0.1:${rootProject.findProperty('smokePort') ?: '25584'}"
         programArgs '--username', 'VanillaSmoke', '--width', '1280', '--height', '720'
     }
