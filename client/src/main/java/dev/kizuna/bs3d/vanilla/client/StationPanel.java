@@ -34,6 +34,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.inventory.Slot;
@@ -350,7 +351,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
                 width);
     }
 
-    public boolean press(double x, double y, int button) {
+    public boolean press(MouseButtonEvent event) {
         // 按下时定归属（见 StationGesture）：原版槽位上的手势交给原版，场景里的归场景，拖动和松开跟着按下走。
         gesture = null;
         owner = null;
@@ -358,6 +359,9 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         if (!enabled()) {
             return false;
         }
+        double x = event.x();
+        double y = event.y();
+        int button = event.button();
         pressX = x;
         pressY = y;
         moved = false;
@@ -396,7 +400,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
                 inScene,
                 cursor.isEmpty(),
                 volume.quickMoveHeld(),
-                Minecraft.getInstance().hasShiftDown());
+                event.hasShiftDown());
         owner = StationGesture.owner(gesture);
         if (owner == StationGesture.Owner.VANILLA) {
             pressedSlot = slot;

@@ -111,7 +111,7 @@ public abstract class HandledScreenMixin extends Screen implements StationHost {
     private void bs3dVanilla$press(
             MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> callback) {
         // 仅消费附属区域或等待中的操作，其他点击继续交给原版。
-        if (bs3dVanilla$panel != null && bs3dVanilla$panel.press(event.x(), event.y(), event.button())) {
+        if (bs3dVanilla$panel != null && bs3dVanilla$panel.press(event)) {
             callback.setReturnValue(true);
         }
     }
